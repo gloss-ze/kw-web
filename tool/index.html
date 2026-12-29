@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="only light">
+<title>工具 · 关键词作战总表</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">KW</div>
+      <div>
+        <div class="brand-name">关键词作战总表</div>
+        <div class="brand-sub">关键词作战工具</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <a class="nav-item active" href="./index.html"><span class="nav-ico">▦</span>工具</a>
+      <a class="nav-item" href="../report/index.html"><span class="nav-ico">▤</span>报告</a>
+    </nav>
+    <div class="side-foot">
+      <div class="who" id="who">…</div>
+      <button class="btn btn-ghost btn-sm" id="logout-btn" style="width:100%">退出登录</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="wrap">
+      <div class="page-head">
+        <div>
+          <h1>工具</h1>
+          <p class="page-desc">输入 ASIN，上传广告搜索词报表，工人按规则算出每个词该怎么打。</p>
+        </div>
+      </div>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">新建任务</h2>
+          <span class="card-sub">提交后 30 秒内工人开始处理</span>
+        </div>
+        <form id="task-form" novalidate>
+          <div class="form-row">
+            <div class="field">
+              <label for="asin">ASIN</label>
+              <input type="text" id="asin" placeholder="例如 B0DLK2XXMF" maxlength="10" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field">
+              <label>广告搜索词报表</label>
+              <div class="file-pick">
+                <label class="file-btn" for="file">选择文件</label>
+                <input type="file" id="file" accept=".xlsx,.csv">
+                <span class="file-name" id="file-name">未选择文件</span>
+              </div>
+            </div>
+            <div class="field">
+              <button class="btn" type="submit" id="submit-btn">提交分析任务</button>
+            </div>
+          </div>
+          <div class="hint" style="margin-top:8px">只支持 .xlsx / .csv 的「商品推广_搜索词_报告」，大小 ≤ 20MB；ASIN 需 10 位、B0 开头。</div>
+          <div class="err" id="form-err" style="margin-top:6px"></div>
+        </form>
+        <div id="form-ok" style="display:none" class="msg-ok"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">我的任务</h2>
+          <div>
+            <span class="card-sub" id="refresh-at" style="margin-right:10px"></span>
+            <button class="btn btn-ghost btn-sm" id="refresh-btn">手动刷新</button>
+          </div>
+        </div>
+        <div id="task-area"><div class="empty">加载中…</div></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script>window.KW_ROOT = "../";</script>
+<script src="../assets/app.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var fileInput = $("file"), fileName = $("file-name"), asinInput = $("asin");
+  var errBox = $("form-err"), okBox = $("form-ok"), submitBtn = $("submit-btn");
+  var taskArea = $("task-area");
+  var MAX = 20 * 1024 * 1024;
+
+  function setErr(t, cls) { errBox.className = cls || "err"; errBox.textContent = t || ""; }
+
+  fileInput.addEventListener("change", function () {
+    var f = fileInput.files && fileInput.files[0];
+    if (!f) { fileName.textContent = "未选择文件"; return; }
+    fileName.textContent = f.name + "（" + (f.size / 1024 / 1024).toFixed(2) + " MB）";
+    setErr("");
+  });
+
+  $("logout-btn").addEventListener("click", function () { KW.signOut(); });
+
+  function statusBadge(st) {
+    var map = { "待处理": ["b-wait", "待处理"], "进行中": ["b-run", "进行中"], "已完成": ["b-done", "已完成"], "失败": ["b-fail", "失败"] };
+    var m = map[st] || ["b-wait", st || "未知"];
+    return '<span class="badge ' + m[0] + '">' + KW.esc(m[1]) + '</span>';
+  }
+
+  async function loadTasks(silent) {
+    try {
+      var res = await KW.authedFetch("/rest/v1/tasks?select=id,asin,status,report_url,fail_reason,created_at&order=created_at.desc&limit=100");
+      if (res.status === 401) { KW.clearSession(); KW.toLogin(); return; }
+      if (!res.ok) { if (!silent) taskArea.innerHTML = '<div class="empty">任务列表加载失败：' + KW.esc(KW.errorText({ message: await res.text() })) + '</div>'; return; }
+      var rows = await res.json();
+      $("refresh-at").textContent = "更新于 " + KW.formatClock(new Date());
+      if (!rows.length) { taskArea.innerHTML = '<div class="empty">还没有任务，提交第一条吧。</div>'; return; }
+      var html = '<table class="task"><thead><tr><th>提交时间</th><th>ASIN</th><th>状态</th><th>报告 / 说明</th></tr></thead><tbody>';
+      rows.forEach(function (r) {
+        var action;
+        if (r.status === "已完成" && r.report_url) {
+          action = '<a class="btn btn-ghost btn-sm" href="../report/index.html?task=' + encodeURIComponent(r.id) + '">查看报告</a>';
+        } else if (r.status === "失败") {
+          action = '<span class="muted">—</span><div class="fail-reason">' + KW.esc(r.fail_reason || "未知原因") + '</div>';
+        } else {
+          action = '<span class="muted">处理中，稍后刷新</span>';
+        }
+        html += '<tr>'
+          + '<td class="mono">' + KW.esc(KW.formatTime(r.created_at)) + '</td>'
+          + '<td class="mono">' + KW.esc(r.asin) + '</td>'
+          + '<td>' + statusBadge(r.status) + '</td>'
+          + '<td>' + action + '</td>'
+          + '</tr>';
+      });
+      html += '</tbody></table>';
+      taskArea.innerHTML = html;
+    } catch (e) {
+      if (e && e.noSession) { KW.toLogin(); return; }
+      if (!silent) taskArea.innerHTML = '<div class="empty">加载失败：' + KW.esc(KW.errorText(e)) + '</div>';
+    }
+  }
+  $("refresh-btn").addEventListener("click", function () { loadTasks(false); });
+
+  $("task-form").addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    setErr("");
+    okBox.style.display = "none";
+    var asin = asinInput.value.trim().toUpperCase();
+    if (!/^B0[0-9A-Z]{8}$/.test(asin)) { setErr("ASIN 格式不对：要 10 位、B0 开头（例如 B0DLK2XXMF）"); asinInput.focus(); return; }
+    var f = fileInput.files && fileInput.files[0];
+    if (!f) { setErr("请先选择广告搜索词报表（.xlsx / .csv）"); return; }
+    var lower = f.name.toLowerCase();
+    var ext = lower.endsWith(".xlsx") ? "xlsx" : (lower.endsWith(".csv") ? "csv" : "");
+    if (!ext) { setErr("只支持 .xlsx / .csv 的报表文件"); return; }
+    if (f.size > MAX) { setErr("文件太大了（" + (f.size / 1024 / 1024).toFixed(1) + " MB），上限 20MB"); return; }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "上传中…";
+    try {
+      var s = await KW.ensureAuth();
+      if (!s) { KW.toLogin(); return; }
+      var uid = s.user.id;
+      var tid = (crypto.randomUUID ? crypto.randomUUID() : (Date.now() + "-" + Math.random().toString(16).slice(2) + "-4000-8000-" + Date.now().toString(16)));
+      var path = uid + "/" + tid + "." + ext;
+      var mime = ext === "csv" ? "text/csv" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+      // 1) 先传文件
+      var up = await KW.authedFetch("/storage/v1/object/inbox/" + encodeURIComponent(uid) + "/" + encodeURIComponent(tid + "." + ext), {
+        method: "POST",
+        headers: { "Content-Type": mime, "x-upsert": "false" },
+        body: f
+      });
+      if (!up.ok) {
+        var t1 = await up.text();
+        var m1 = "";
+        try { var j1 = JSON.parse(t1); m1 = j1.message || j1.error || t1; } catch (e) { m1 = t1; }
+        throw new Error(m1 || ("上传失败 HTTP " + up.status));
+      }
+
+      // 2) 传成功再插任务行
+      submitBtn.textContent = "提交中…";
+      var ins = await KW.authedFetch("/rest/v1/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Prefer": "return=representation" },
+        body: JSON.stringify({ id: tid, user_id: uid, asin: asin, report_file_path: path, status: "待处理" })
+      });
+      if (!ins.ok) {
+        var t2 = await ins.text();
+        try { await KW.authedFetch("/storage/v1/object/inbox/" + encodeURIComponent(uid) + "/" + encodeURIComponent(tid + "." + ext), { method: "DELETE", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (e) {}
+        var m2 = "";
+        try { var j2 = JSON.parse(t2); m2 = j2.message || j2.error || t2; } catch (e) { m2 = t2; }
+        throw new Error(m2 || ("提交任务失败 HTTP " + ins.status));
+      }
+
+      okBox.style.display = "block";
+      okBox.innerHTML = "已提交（任务号 <span class=\"mono\">" + KW.esc(tid) + "</span>）。工人一般 30 秒内开始，完成后这里会出现「查看报告」。";
+      fileInput.value = ""; fileName.textContent = "未选择文件";
+      loadTasks(true);
+    } catch (e) {
+      setErr(KW.errorText(e));
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "提交分析任务";
+    }
+  });
+
+  (async function init() {
+    var s = await KW.ensureAuth();
+    if (!s) { KW.toLogin(); return; }
+    $("who").textContent = (s.user && s.user.email) || "";
+    loadTasks(false);
+    setInterval(function () { if (document.visibilityState === "visible") loadTasks(true); }, 30000);
+  })();
+})();
+</script>
+</body>
+</html>
