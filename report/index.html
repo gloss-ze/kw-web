@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="only light">
+<title>报告 · 关键词作战总表</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">KW</div>
+      <div>
+        <div class="brand-name">关键词作战总表</div>
+        <div class="brand-sub">关键词作战工具</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <a class="nav-item" href="../tool/index.html"><span class="nav-ico">▦</span>工具</a>
+      <a class="nav-item active" href="./index.html"><span class="nav-ico">▤</span>报告</a>
+    </nav>
+    <div class="side-foot">
+      <div class="who" id="who">…</div>
+      <button class="btn btn-ghost btn-sm" id="logout-btn" style="width:100%">退出登录</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="wrap">
+      <div class="page-head">
+        <div>
+          <h1>报告</h1>
+          <p class="page-desc" id="report-meta">加载任务信息…</p>
+        </div>
+        <div>
+          <a class="btn btn-ghost btn-sm" href="../tool/index.html" style="margin-right:6px">← 返回工具页</a>
+          <button class="btn btn-ghost btn-sm" id="reload-btn">刷新</button>
+        </div>
+      </div>
+
+      <div id="report-state" class="report-state">加载中…</div>
+      <iframe id="report-frame" class="report-frame" style="display:none" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+    </div>
+  </main>
+</div>
+
+<script>window.KW_ROOT = "../";</script>
+<script src="../assets/app.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var stateEl = $("report-state"), frame = $("report-frame"), metaEl = $("report-meta");
+  var tid = new URLSearchParams(location.search).get("task") || "";
+
+  function stateHtml(html) { frame.style.display = "none"; stateEl.style.display = "block"; stateEl.innerHTML = html; }
+  function badge(st) {
+    var map = { "待处理": ["b-wait", "待处理"], "进行中": ["b-run", "进行中"], "已完成": ["b-done", "已完成"], "失败": ["b-fail", "失败"] };
+    var m = map[st] || ["b-wait", st || "未知"];
+    return '<span class="badge ' + m[0] + '" style="vertical-align:middle">' + KW.esc(m[1]) + '</span>';
+  }
+
+  $("logout-btn").addEventListener("click", function () { KW.signOut(); });
+
+  async function loadReport(url) {
+    stateHtml("报告加载中…");
+    try {
+      var res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var html = await res.text();
+      if (html.indexOf("<html") < 0 && html.indexOf("<table") < 0) throw new Error("返回的不是报告页面");
+      frame.srcdoc = html;
+      frame.style.display = "block";
+      frame.style.height = "calc(100vh - 176px)";
+      stateEl.style.display = "none";
+    } catch (e) {
+      stateHtml("报告内容加载失败：" + KW.esc(KW.errorText(e)) +
+        '<div style="margin-top:12px"><button class="btn btn-ghost btn-sm" id="retry-btn">重试</button></div>');
+      var rb = document.getElementById("retry-btn");
+      if (rb) rb.addEventListener("click", function () { loadReport(url); });
+    }
+  }
+
+  async function load() {
+    if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(tid)) {
+      metaEl.textContent = "没有任务号";
+      stateHtml("地址里缺少任务号（?task=…）。请从工具页的任务列表点「查看报告」进来。");
+      return;
+    }
+    stateHtml("加载中…");
+    try {
+      var res = await KW.authedFetch("/rest/v1/tasks?id=eq." + encodeURIComponent(tid) + "&select=id,asin,status,report_url,fail_reason,created_at");
+      if (!res.ok) throw new Error(await res.text());
+      var rows = await res.json();
+      if (!rows.length) {
+        metaEl.textContent = "找不到任务";
+        stateHtml("找不到这个任务（可能不属于当前账号，或任务号不对）。");
+        return;
+      }
+      var t = rows[0];
+      metaEl.innerHTML = "ASIN <b class=\"mono\">" + KW.esc(t.asin) + "</b> · 提交于 " + KW.esc(KW.formatTime(t.created_at)) + " · " + badge(t.status);
+      if (t.status === "已完成" && t.report_url) {
+        loadReport(t.report_url);
+      } else if (t.status === "失败") {
+        stateHtml("这次任务失败了。<div class=\"fail-reason\" style=\"margin-top:8px\">" + KW.esc(t.fail_reason || "未知原因") + "</div><div class=\"hint\" style=\"margin-top:10px\">可以回工具页重新提交；若反复失败把这段原因发给我。</div>");
+      } else {
+        stateHtml("工人还在处理（状态：" + KW.esc(t.status) + "），一般 1–13 分钟。点右上「刷新」再看。");
+      }
+    } catch (e) {
+      if (e && e.noSession) { KW.toLogin(); return; }
+      stateHtml("加载任务信息失败：" + KW.esc(KW.errorText(e)));
+    }
+  }
+
+  $("reload-btn").addEventListener("click", function () { load(); });
+
+  (async function init() {
+    var s = await KW.ensureAuth();
+    if (!s) { KW.toLogin(); return; }
+    $("who").textContent = (s.user && s.user.email) || "";
+    load();
+  })();
+})();
+</script>
+</body>
+</html>
