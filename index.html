@@ -1,5 +1,104 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
-<head><meta charset="UTF-8"><title>关键词作战总表 · 建设中</title></head>
-<body><p>建设中</p></body>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="only light">
+<title>登录 · 关键词作战总表</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-card">
+    <div class="login-brand">
+      <div class="brand-mark">KW</div>
+      <div>
+        <div class="login-title">关键词作战总表</div>
+        <div class="brand-sub">输入 ASIN + 广告报表，出一张能打的表</div>
+      </div>
+    </div>
+    <p class="login-sub">登录后提交任务，工人 7×24 小时处理，完成后在报告页在线看表。</p>
+
+    <div class="tabs" role="tablist">
+      <div class="tab active" id="tab-login" role="tab">登录</div>
+      <div class="tab" id="tab-signup" role="tab">注册</div>
+    </div>
+
+    <form id="auth-form" autocomplete="on" novalidate>
+      <div class="field">
+        <label for="email">邮箱</label>
+        <input type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required>
+      </div>
+      <div class="field">
+        <label for="password">密码</label>
+        <input type="password" id="password" name="password" placeholder="至少 6 位" autocomplete="current-password" required>
+      </div>
+      <div class="err" id="err"></div>
+      <button class="btn" type="submit" id="submit-btn">登录</button>
+    </form>
+
+    <div class="login-foot">只用公开钥匙连接中转台；密钥不进前台。</div>
+  </div>
+</div>
+
+<script>window.KW_ROOT = "./";</script>
+<script src="assets/app.js"></script>
+<script>
+(function () {
+  var mode = "login";
+  var $ = function (id) { return document.getElementById(id); };
+  var tabLogin = $("tab-login"), tabSignup = $("tab-signup");
+  var form = $("auth-form"), btn = $("submit-btn"), errBox = $("err");
+
+  function setMode(m) {
+    mode = m;
+    tabLogin.classList.toggle("active", m === "login");
+    tabSignup.classList.toggle("active", m === "signup");
+    btn.textContent = m === "login" ? "登录" : "注册";
+    $("password").setAttribute("autocomplete", m === "login" ? "current-password" : "new-password");
+    errBox.textContent = "";
+  }
+  tabLogin.addEventListener("click", function () { setMode("login"); });
+  tabSignup.addEventListener("click", function () { setMode("signup"); });
+
+  // 已登录直接放行
+  (async function () {
+    var s = await KW.ensureAuth();
+    if (s) location.replace("./tool/index.html");
+  })();
+
+  form.addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    errBox.textContent = "";
+    var email = $("email").value.trim();
+    var pwd = $("password").value;
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { errBox.textContent = "邮箱格式不对，检查一下"; return; }
+    if (!pwd || pwd.length < 6) { errBox.textContent = "密码至少 6 位"; return; }
+    btn.disabled = true;
+    btn.textContent = mode === "login" ? "登录中…" : "注册中…";
+    try {
+      if (mode === "login") {
+        await KW.signIn(email, pwd);
+        location.replace("./tool/index.html");
+      } else {
+        var r = await KW.signUp(email, pwd);
+        if (r && r.confirmed) {
+          location.replace("./tool/index.html");
+        } else {
+          setMode("login");
+          errBox.style.color = "#15803d";
+          errBox.textContent = "注册成功：去邮箱点确认链接后，回来这里登录。";
+        }
+      }
+    } catch (e) {
+      errBox.style.color = "#dc2626";
+      errBox.textContent = KW.errorText(e);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = mode === "login" ? "登录" : "注册";
+    }
+  });
+})();
+</script>
+</body>
 </html>
