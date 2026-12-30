@@ -42,10 +42,20 @@
           <span class="card-sub">提交后 30 秒内工人开始处理</span>
         </div>
         <form id="task-form" novalidate>
+          <div class="field" style="margin-bottom:12px">
+            <label>ASIN 列表 <span class="field-note">自己 1 个 + 竞对／标杆（选填，最多 9 个；不填竞对就只出 01–03）</span></label>
+            <div id="asin-rows">
+              <div class="asin-row" data-role="self">
+                <span class="role-tag role-self">自己</span>
+                <input type="text" class="asin-input" id="asin" placeholder="自己 ASIN，例如 B0DLK2XXMF（10 位、B0 开头）" maxlength="10" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+            <div><button type="button" class="btn btn-ghost btn-sm" id="add-row-btn">＋ 加一行竞对</button></div>
+          </div>
           <div class="form-row">
             <div class="field">
-              <label for="asin">ASIN</label>
-              <input type="text" id="asin" placeholder="例如 B0DLK2XXMF" maxlength="10" autocomplete="off" spellcheck="false">
+              <label for="core-kw">核心关键词（选填）</label>
+              <input type="text" id="core-kw" placeholder="例如 charging station；不填用总表流量第一的词" maxlength="80" autocomplete="off">
             </div>
             <div class="field">
               <label>广告搜索词报表</label>
@@ -59,7 +69,7 @@
               <button class="btn" type="submit" id="submit-btn">提交分析任务</button>
             </div>
           </div>
-          <div class="hint" style="margin-top:8px">只支持 .xlsx / .csv 的「商品推广_搜索词_报告」，大小 ≤ 20MB；ASIN 需 10 位、B0 开头。</div>
+          <div class="hint" style="margin-top:8px">只支持 .xlsx / .csv 的「商品推广_搜索词_报告」，大小 ≤ 20MB；ASIN 需 10 位、B0 开头。加行只填 ASIN，角色默认「竞对」，可切「标杆」（Anker 这类值得看但不做站内对标）。</div>
           <div class="err" id="form-err" style="margin-top:6px"></div>
         </form>
         <div id="form-ok" style="display:none" class="msg-ok"></div>
@@ -85,6 +95,41 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var fileInput = $("file"), fileName = $("file-name"), asinInput = $("asin");
+  var asinRows = $("asin-rows"), addRowBtn = $("add-row-btn"), coreKwInput = $("core-kw");
+  var MAX_ROWS = 10;   /* 自己 1 + 竞对/标杆最多 9 */
+  function addAsinRow() {
+    if (asinRows.querySelectorAll(".asin-row").length >= MAX_ROWS) { setErr("最多 10 行（自己 1 + 竞对/标杆 9）"); return; }
+    var row = document.createElement("div");
+    row.className = "asin-row";
+    row.setAttribute("data-role", "competitor");
+    row.innerHTML = '<select class="role-select" aria-label="角色"><option value="competitor">竞对</option><option value="benchmark">标杆</option></select>'
+      + '<input type="text" class="asin-input" placeholder="竞对 ASIN，例如 B0HHH1461K" maxlength="10" autocomplete="off" spellcheck="false">'
+      + '<button type="button" class="row-del" title="删除这一行">×</button>';
+    asinRows.appendChild(row);
+    row.querySelector(".asin-input").focus();
+  }
+  addRowBtn.addEventListener("click", addAsinRow);
+  asinRows.addEventListener("click", function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest(".row-del") : null;
+    if (btn) { var r = btn.closest(".asin-row"); if (r && r.getAttribute("data-role") !== "self") r.parentNode.removeChild(r); }
+  });
+  function collectAsinRows() {
+    var rows = Array.prototype.slice.call(asinRows.querySelectorAll(".asin-row"));
+    var selfVal = rows[0].querySelector(".asin-input").value.trim().toUpperCase();
+    if (!/^B0[0-9A-Z]{8}$/.test(selfVal)) return { err: "ASIN 格式不对：要 10 位、B0 开头（例如 B0DLK2XXMF）" };
+    var comps = [], seen = {};
+    seen[selfVal] = 1;
+    for (var i = 1; i < rows.length; i++) {
+      var v = rows[i].querySelector(".asin-input").value.trim().toUpperCase();
+      if (!v) continue;
+      if (!/^B0[0-9A-Z]{8}$/.test(v)) return { err: "第 " + (i + 1) + " 行 ASIN 格式不对（要 10 位、B0 开头）：" + v };
+      if (seen[v]) return { err: "ASIN 重复：" + v };
+      seen[v] = 1;
+      var roleSel = rows[i].querySelector(".role-select");
+      comps.push({ asin: v, role: (roleSel && roleSel.value === "benchmark") ? "benchmark" : "competitor" });
+    }
+    return { asin: selfVal, comps: comps };
+  }
   var errBox = $("form-err"), okBox = $("form-ok"), submitBtn = $("submit-btn");
   var taskArea = $("task-area");
   var MAX = 20 * 1024 * 1024;
@@ -144,8 +189,10 @@
     ev.preventDefault();
     setErr("");
     okBox.style.display = "none";
-    var asin = asinInput.value.trim().toUpperCase();
-    if (!/^B0[0-9A-Z]{8}$/.test(asin)) { setErr("ASIN 格式不对：要 10 位、B0 开头（例如 B0DLK2XXMF）"); asinInput.focus(); return; }
+    var picked = collectAsinRows();
+    if (picked.err) { setErr(picked.err); asinInput.focus(); return; }
+    var asin = picked.asin, comps = picked.comps;
+    var coreKw = coreKwInput.value.trim();
     var f = fileInput.files && fileInput.files[0];
     if (!f) { setErr("请先选择广告搜索词报表（.xlsx / .csv）"); return; }
     var lower = f.name.toLowerCase();
@@ -181,7 +228,7 @@
       var ins = await KW.authedFetch("/rest/v1/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Prefer": "return=representation" },
-        body: JSON.stringify({ id: tid, user_id: uid, asin: asin, report_file_path: path, status: "待处理" })
+        body: JSON.stringify({ id: tid, user_id: uid, asin: asin, report_file_path: path, status: "待处理", competitors: comps, core_keyword: coreKw || null })
       });
       if (!ins.ok) {
         var t2 = await ins.text();
@@ -194,6 +241,8 @@
       okBox.style.display = "block";
       okBox.innerHTML = "已提交（任务号 <span class=\"mono\">" + KW.esc(tid) + "</span>）。工人一般 30 秒内开始，完成后这里会出现「查看报告」。";
       fileInput.value = ""; fileName.textContent = "未选择文件";
+      Array.prototype.slice.call(asinRows.querySelectorAll(".asin-row")).forEach(function (r, i) { if (i > 0) r.parentNode.removeChild(r); });
+      asinInput.value = ""; coreKwInput.value = "";
       loadTasks(true);
     } catch (e) {
       setErr(KW.errorText(e));
